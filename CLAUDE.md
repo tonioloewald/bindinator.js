@@ -28,23 +28,44 @@ npm run lint       # eslint --fix only
 - `npm start`, then open `http://localhost:8017/test/unit-tests.html` — 58
   assertions, should be 58 `.success` / 0 `.failure`. To check programmatically:
   `document.querySelectorAll('.failure').length`.
-- The doc site itself runs the `~~~~` blocks embedded throughout the source as
-  a second suite (51 of them) and reports a pass/fail badge top-right.
-  **This suite is currently flaky**: measured on a clean tree it reported 4, 2
-  and 1 failures on successive runs, so a non-zero badge is not by itself a
-  regression. All 51 run concurrently under `Promise.all` and some race. Before
-  blaming a change, stash it and re-read the badge — and prefer
-  `test/unit-tests.html`, which is deterministic.
+- `http://localhost:8017/test/literate-tests.html` — the `~~~~` blocks embedded
+  throughout `source/` and `lib/`, run one at a time: 51 blocks, 530
+  assertions, ~16s. Expect `0 of 51 blocks failed`. It names the file, the
+  block and the assertion, and exposes `window.literateTests` for programmatic
+  checks. `?mode=concurrent` runs them all at once the way the doc site does,
+  which is the ordering that shakes out races.
+- The doc site runs that same suite in the background on localhost and reports
+  it as a badge top-right (`0 / 51 tests failed`). The badge is only a count,
+  so anything that fails also names itself in the console as
+  `literate test …`. Use `test/literate-tests.html` to diagnose; the badge is
+  just the ambient signal.
 
-When writing a `~~~~` test, **never hand `Test()` a value that is still being
-mutated.** `Test.run` ends in `setTimeout(() => this.grade(result))`, so it
-grades a macrotask after the call; pass a snapshot (`[...arr]`) if a timer or
-later code can still change it. And don't assert against wall-clock
-checkpoints — background tabs clamp timers to ≥1s and all 51 blocks run
-concurrently under `Promise.all`. Both mistakes were live in
-`source/functions.js` and made that suite flaky for a long time.
+Both suites should be clean. The literate suite was flaky for a long time and
+is not any more; if the badge goes non-zero, that is a regression, not noise.
+What was actually wrong, since all four are easy to reintroduce:
 
-To run a single test, edit `test/unit-tests.html`; the suite has no filtering.
+- `source/byExample.js` and `source/monadic.js` imported themselves as
+  `./byExample.js`. A block's `import()` resolves against the **doc site's**
+  base url, not the file's own directory, so that reached `/byExample.js` and
+  404ed. Always write `../source/x.js` or `../lib/x.js`, as every other block
+  does; `test/literate-tests.html` carries a `<base href="/">` so it agrees.
+- A block is an async function, so a bad `import()` rejected a promise nobody
+  held: the block died at its first `await` and the ~123 assertions after that
+  point silently never ran. The runner now reports a rejection.
+- `vfs.js` left its assertions unawaited, so a GET of the test directory was
+  still in flight when the next line POSTed into it. **`shouldBe` and friends
+  return a promise** — await it before mutating anything the assertion reads.
+- `source/keystroke.js` dispatched `new KeyboardEvent({key})`, where the first
+  argument is the event _type_, and then asserted nothing at all. A block with
+  no `Test()` call in it still counts toward the 51 while proving nothing.
+
+Two more mistakes to avoid, both once live in `source/functions.js`: **never
+hand `Test()` a value that is still being mutated** (`Test.run` ends in
+`setTimeout(() => this.grade(result))`, so it grades a macrotask later — pass a
+snapshot, `[...arr]`), and don't assert against wall-clock checkpoints, since
+background tabs clamp timers to ≥1s.
+
+To run a single test, edit `test/unit-tests.html`; neither suite has filtering.
 
 ## The one hard constraint: no runtime dependencies
 

@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <!-- the doc site runs these blocks from the repo root, and a block is free
+    to use a root-relative url -- source/monadic.js fetches `documentation.json`
+    -- so this page has to resolve urls the same way or it reports failures
+    that are really just its own location. This also makes every `../dir/file.js`
+    import inside a block resolve exactly as it does there. -->
+    <base href="/" />
+    <title>b8r literate tests</title>
+    <style>
+      body {
+        font-family: ui-monospace, Menlo, monospace;
+        font-size: 13px;
+        margin: 0;
+        padding: 10px 16px;
+        background: #222;
+        color: #eee;
+      }
+      h1 {
+        font-size: 15px;
+      }
+      pre {
+        white-space: pre-wrap;
+        margin: 0;
+      }
+      .summary {
+        padding: 6px 10px;
+        border-radius: 4px;
+        display: inline-block;
+        margin-bottom: 10px;
+      }
+      .summary.success {
+        background: #063;
+      }
+      .summary.failure {
+        background: #900;
+      }
+      .summary.pending {
+        background: #555;
+      }
+      .block {
+        border-left: 3px solid #555;
+        padding-left: 8px;
+        margin: 8px 0;
+      }
+      .block.failure {
+        border-color: #f44;
+      }
+      .block b {
+        color: #9cf;
+      }
+      .failure-detail {
+        color: #f99;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>b8r literate tests</h1>
+    <p>
+      Runs every <code>~~~~</code> block in every file listed in
+      <code>documentation.json</code> — the same suite the doc site reports as a
+      badge, but one block at a time and naming whatever fails. Append
+      <code>?mode=concurrent</code> to run them all at once the way the doc site
+      does.
+    </p>
+    <div class="summary pending" id="summary">running…</div>
+    <div id="detail"></div>
+    <script type="module">
+      import b8r from '../source/b8r.js'
+      // the vfs service worker, which vfs.js's own test block needs. It forces
+      // one reload on first load if it isn't yet controlling the page.
+      import '../vfs.js'
+
+      const { configuredTest } = await import('../lib/test.js')
+      const AsyncFunction = (async () => {}).constructor
+      const summary = document.getElementById('summary')
+      const detail = document.getElementById('detail')
+      // concurrent matches how the doc site runs these; sequential is the
+      // default here because a suite you are reading a failure out of should
+      // not also be racing itself
+      const MODE =
+        new URLSearchParams(location.search).get('mode') || 'sequential'
+
+      const sections = await b8r.json('/documentation.json')
+      const paths = sections
+        .map((section) => section.parts.map((part) => part.path))
+        .flat()
+        .filter((path) => path.endsWith('.js'))
+
+      const blocks = []
+      for (const path of paths) {
+        let source
+        try {
+          source = await b8r.ajax('/' + path)
+        } catch (e) {
+          blocks.push({ path, index: -1, loadError: String(e) })
+          continue
+        }
+        source
+          .split('~~~~')
+          .filter((_, index) => index % 2)
+          .forEach((src, index) => blocks.push({ path, index, src }))
+      }
+
+      const results = []
+      const runBlock = async (block) => {
+        const { path, index } = block
+        const failures = []
+        if (block.loadError) {
+          failures.push(`could not load the file: ${block.loadError}`)
+          results.push({ path, index, assertions: 0, failures })
+          return
+        }
+        const assertions = []
+        const Test = (() => {
+          const configured = configuredTest({
+            onError: () => {},
+            // detached, exactly as the doc site's runner does it, so that a
+            // test which measures layout fails or passes here the same way
+            reportContainer: document.createElement('div'),
+          })
+          return (fn, description) => {
+            const test = configured(fn, description)
+            assertions.push(test)
+            return test
+          }
+        })()
+        try {
+          const fn = new AsyncFunction(
+            'Test',
+            'b8r',
+            `${block.src}\n//# sourceURL=${path}~~~~${index}`
+          )
+          // a block is an async function: anything it throws past its first
+          // `await` rejects a promise, and every assertion after that point
+          // never runs at all. That has to be reported, not swallowed.
+          await fn.call(null, Test, b8r)
+        } catch (e) {
+          failures.push(`threw: ${(e && e.stack) || e}`)
+        }
+        // `shouldBe` and friends return a promise that settles once the
+        // assertion has been graded
+        await Promise.race([
+          Promise.allSettled(assertions.map((test) => test.drained)),
+          new Promise((resolve) => setTimeout(resolve, 20000)),
+        ])
+        assertions.forEach((test) => {
+          if (test.status === 'success') return
+          const why = test.status === 'failure' ? 'failed' : 'never settled'
+          failures.push(`${why}: ${test.description.replace(/\s+/g, ' ')}`)
+        })
+        results.push({ path, index, assertions: assertions.length, failures })
+      }
+
+      const started = Date.now()
+      if (MODE === 'concurrent') await Promise.all(blocks.map(runBlock))
+      else for (const block of blocks) await runBlock(block)
+      const elapsed = Date.now() - started
+
+      const totalAssertions = results.reduce((n, r) => n + r.assertions, 0)
+      const failed = results.filter((r) => r.failures.length)
+      summary.className = `summary ${failed.length ? 'failure' : 'success'}`
+      summary.textContent =
+        `${failed.length} of ${blocks.length} blocks failed — ` +
+        `${totalAssertions} assertions, ${MODE}, ${(elapsed / 1000).toFixed(1)}s`
+      results
+        .sort((a, b) =>
+          `${a.path}${a.index}` > `${b.path}${b.index}` ? 1 : -1
+        )
+        .forEach((result) => {
+          const div = document.createElement('div')
+          div.className = `block ${result.failures.length ? 'failure' : 'success'}`
+          const head = document.createElement('b')
+          head.textContent = `${result.path} ~~~~${result.index} — ${result.assertions} assertions`
+          div.appendChild(head)
+          result.failures.forEach((failure) => {
+            const pre = document.createElement('pre')
+            pre.className = 'failure-detail'
+            pre.textContent = failure
+            div.appendChild(pre)
+          })
+          detail.appendChild(div)
+        })
+      // for programmatic checks, as test/unit-tests.html offers .failure counts
+      window.literateTests = {
+        mode: MODE,
+        blocks: blocks.length,
+        assertions: totalAssertions,
+        failures: failed,
+      }
+      document.title = `b8r literate tests — ${failed.length} failed`
+    </script>
+  </body>
+</html>

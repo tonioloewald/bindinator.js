@@ -48,35 +48,40 @@ possible to avoid rendering the user interface twice.
 > to explicitly kill the service worker, e.g. `chrome://inspect/#service-workers`
 > in Chrome.
 ~~~~
+// every assertion below is awaited. `shouldBe` returns a promise that settles
+// once the request it kicked off has been graded; leaving one unawaited means
+// a GET of the test directory is still in flight when the next line POSTs or
+// DELETEs into that same directory, and the two orderings disagree.
+
 // version check
-Test(() => b8r.ajax('/vfs/version')).shouldBe('0.1')
+await Test(() => b8r.ajax('/vfs/version')).shouldBe('0.1')
 
 // setup
 const test_dir = '/vfs/__test_' + Math.random() + '/'
 await b8r.ajax(test_dir, 'DELETE')
-Test(() => b8r.ajax(test_dir)).shouldBe('[]')
+await Test(() => b8r.ajax(test_dir)).shouldBe('[]')
 
 // file creation
 await b8r.ajax(test_dir + 'test.txt', 'POST', 'hello world')
-Test(() => b8r.ajax(test_dir + 'test.txt')).shouldBe('hello world')
-Test(() => b8r.ajax(test_dir)).shouldBe('["test.txt"]')
+await Test(() => b8r.ajax(test_dir + 'test.txt')).shouldBe('hello world')
+await Test(() => b8r.ajax(test_dir)).shouldBe('["test.txt"]')
 
 await b8r.ajax(test_dir + 'test2.txt', 'POST', 'goodbye')
-Test(() => b8r.ajax(test_dir)).shouldBe('["test.txt","test2.txt"]')
+await Test(() => b8r.ajax(test_dir)).shouldBe('["test.txt","test2.txt"]')
 
 // delete
 await b8r.ajax(test_dir + 'test.txt', 'DELETE')
-Test(() => b8r.ajax(test_dir)).shouldBe('["test2.txt"]')
+await Test(() => b8r.ajax(test_dir)).shouldBe('["test2.txt"]')
 
 // recursive directory
 await b8r.ajax(test_dir + 'sub/test.txt', 'POST', 'sub 1')
 await b8r.ajax(test_dir + 'sub/test2.txt', 'POST', 'sub 2')
-Test(() => b8r.ajax(test_dir)).shouldBe('["test2.txt","sub/"]')
-Test(async () => (await b8r.json(test_dir + '*')).length).shouldBe(3)
+await Test(() => b8r.ajax(test_dir)).shouldBe('["test2.txt","sub/"]')
+await Test(async () => (await b8r.json(test_dir + '*')).length).shouldBe(3)
 
 // directory deletion
 await b8r.ajax(test_dir, 'DELETE')
-Test(() => b8r.ajax(test_dir)).shouldBe('[]')
+await Test(() => b8r.ajax(test_dir)).shouldBe('[]')
 ~~~~
 */
 

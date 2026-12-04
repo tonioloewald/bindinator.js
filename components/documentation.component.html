@@ -534,32 +534,40 @@
   const runTests = async (sectionTitle, partIdx) => {
     const path = get(`docs[title=${sectionTitle}].parts[${partIdx}].path`)
     if (path.endsWith('.js')) {
-      let source;
-      try {
-        source = await b8r.ajax(path);
-      } catch(e) {
-        console.error('could not load source file', path);
+      // the badge is only a count, so whatever goes wrong also has to say so in
+      // the console -- naming the file. Without that a non-zero badge is
+      // undiagnosable, which let four dead test blocks sit here unnoticed.
+      const fail = (why, detail) => {
+        console.error('literate test', why, path, detail || '');
         set(`docs[title=${sectionTitle}].hasErrors`, true);
         set(`docs[title=${sectionTitle}].parts[${partIdx}].hasErrors`, true);
         set('testResults.failures', get().testResults.failures + 1)
       }
+      let source;
+      try {
+        source = await b8r.ajax(path);
+      } catch(e) {
+        fail('could not load source file', e);
+        return;
+      }
       const tests = source.split('~~~~').filter((_, idx) => idx % 2)
-      tests.forEach(testSource => {
+      tests.forEach((testSource, testIdx) => {
         const t = new AsyncFunction('Test', 'b8r', testSource + `////# sourceURL=${path}`)
         set('testResults.count', get().testResults.count + 1)
         try {
-          t.call(null, configuredTest({
-            onError: () => {
-              set(`docs[title=${sectionTitle}].hasErrors`, true);
-              set(`docs[title=${sectionTitle}].parts[${partIdx}].hasErrors`, true);
-              set('testResults.failures', get().testResults.failures + 1)
-            },
+          const Test = configuredTest({
+            onError: () => fail(`block ${testIdx} has a failing assertion`),
             reportContainer: document.createElement('div'),
-          }), b8r);
-        } catch (_) {
-          set(`docs[title=${sectionTitle}].hasErrors`, true);
-          set(`docs[title=${sectionTitle}].parts[${partIdx}].hasErrors`, true);
-          set('testResults.failures', get().testResults.failures + 1)
+          })
+          // a block is an async function, so anything it throws past its first
+          // `await` -- a bad `import()`, most often -- rejects a promise nobody
+          // is holding, and every assertion after that point silently never runs
+          const result = t.call(null, Test, b8r)
+          if (result instanceof Promise) {
+            result.catch(e => fail(`block ${testIdx} threw`, e))
+          }
+        } catch (e) {
+          fail(`block ${testIdx} threw`, e);
         }
       });
     }

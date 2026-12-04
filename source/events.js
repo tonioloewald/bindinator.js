@@ -103,7 +103,13 @@ const getParsedEventHandlers = (element) => {
         throw new Error(`bad event handler "${handler}"`)
       }
       const [, model, method] = handlerParts
-      const types = type.split(',').sort()
+      // a keystroke list lives *inside* the parens -- `keyup(Tab,ctrl-Space)`
+      // -- so splitting the type list on every comma tears that apart into
+      // `keyup(Tab` and `ctrl-Space)`, neither of which has a closing paren.
+      // The keystroke list then parses as `false`, which this function's
+      // caller reads as "no keystroke filter", i.e. the handler fires on every
+      // key. Split only on commas that are outside the parens.
+      const types = type.split(/,(?![^(]*\))/).sort()
       return {
         types: types.map((s) => s.split('(')[0].trim()),
         typeArgs: types.map((s) => {

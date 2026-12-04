@@ -189,7 +189,7 @@ const {
   matchType,
   describe,
   exampleAtPath,
-} = await import('./byExample.js');
+} = await import('../source/byExample.js');
 
 Test(() => matchType(0, 17)).shouldBeJSON([])
 Test(() => matchType(0, 'hello')).shouldBeJSON(['was \"hello\", expected number'])
@@ -735,7 +735,7 @@ Or hell, enforce some variant of *Hungarian Notation*:
 // title: Object Key Tests
 const {
   matchType,
-} = await import('./byExample.js');
+} = await import('../source/byExample.js');
 
 Test(() => matchType({
   '#is[A-Z]\\w*': true
@@ -838,7 +838,7 @@ const {
   matchParamTypes,
   typeSafe,
   TypeError,
-} = await import('./byExample.js');
+} = await import('../source/byExample.js');
 
 Test(() => matchParamTypes([1,2,3], [1,2,3])).shouldBeJSON([])
 Test(() => matchParamTypes([1,'a',{}], [0,'b',{}])).shouldBeJSON([])

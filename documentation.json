@@ -530,6 +530,10 @@
         "path": "test/unit-tests.html"
       },
       {
+        "name": "Literate Tests",
+        "path": "test/literate-tests.html"
+      },
+      {
         "name": "JS Viewer",
         "path": "test/literate-test.js"
       },

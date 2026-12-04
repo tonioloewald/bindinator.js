@@ -48,7 +48,7 @@ checking its type, and then await its output before checking its type.
 ~~~~
 const {
   monadic,
-} = await import('./monadic.js')
+} = await import('../source/monadic.js')
 
 const vecLengthDefaults = {x: 0, y: 0}
 const vecLength = monadic({

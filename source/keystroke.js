@@ -97,34 +97,49 @@ export { keystroke, keycode, modifierKeys }
 ~~~~
 // title: dispatch tests
 
+// `KeyboardEvent`'s first argument is the event *type*; passing the options
+// object in its place gives the event the type "[object Object]", which b8r
+// has no listener for, so the original version of this block dispatched eight
+// events that reached nothing and then asserted nothing about it.
 function dispatch(target, eventType, key) {
-  const evt = new KeyboardEvent({
-    key
-  })
-  target.dispatchEvent(evt)
+  target.dispatchEvent(new KeyboardEvent(eventType, { key, bubbles: true }))
 }
 const input = document.createElement('input')
 document.body.append(input)
 const results = []
+// each handler returns true so that b8r keeps offering the event to the
+// handlers after it -- otherwise the first one to match ends the dispatch and
+// the later bindings could never be observed at all
 b8r.register('_keystroke_test_', {
-  first(evt){
-    console.log('first', evt)
-    results.push({first: input.vaue})
-  },
-  second(evt){ results.push({second: input.vaue}) },
-  third(evt){ results.push({third: input.vaue}) },
+  first(){ results.push('first'); return true },
+  second(){ results.push('second'); return true },
+  third(){ results.push('third'); return true },
 })
 b8r.on(input, 'keydown(A)', '_keystroke_test_.first')
 b8r.on(input, 'keydown(0,1)', '_keystroke_test_.second')
 b8r.on(input, 'keydown(C,D,E)', '_keystroke_test_.third')
-dispatch(input, 'keydown', 'C')
-dispatch(input, 'keydown', 'D')
-dispatch(input, 'keydown', 'E')
-dispatch(input, 'keydown', '1')
-dispatch(input, 'keydown', '0')
-dispatch(input, 'keydown', '\n')
-dispatch(input, 'keydown', '\t')
+
+const fired = key => {
+  results.splice(0)
+  dispatch(input, 'keydown', key)
+  return [...results]
+}
+
+// a single-key binding
+await Test(() => fired('A'), 'keydown(A) matches A').shouldBeJSON(['first'])
+await Test(() => fired('B'), 'keydown(A) ignores B').shouldBeJSON([])
+// a multi-key binding matches each of its keys and nothing else. These are the
+// assertions that catch the type-list comma split described in events.js: when
+// `keydown(0,1)` parses with no keystroke filter it fires on every key, so
+// 'B' above comes back as ['second'] instead of empty.
+await Test(() => fired('0'), 'keydown(0,1) matches 0').shouldBeJSON(['second'])
+await Test(() => fired('1'), 'keydown(0,1) matches 1').shouldBeJSON(['second'])
+await Test(() => fired('C'), 'keydown(C,D,E) matches C').shouldBeJSON(['third'])
+await Test(() => fired('D'), 'keydown(C,D,E) matches D').shouldBeJSON(['third'])
+await Test(() => fired('E'), 'keydown(C,D,E) matches E').shouldBeJSON(['third'])
+await Test(() => fired('Tab'), 'no binding matches Tab').shouldBeJSON([])
+
 input.remove()
-// b8r.remove('_keystroke_test_')
+b8r.remove('_keystroke_test_')
 ~~~~
 */
