@@ -661,7 +661,7 @@
       },
       {
         "name": "Podcasts",
-        "path": "podcasts.component.html"
+        "path": "components/podcasts.js"
       },
       {
         "name": "Emoji-Picker",

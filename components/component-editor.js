@@ -7,6 +7,161 @@
 import '../web-components/code-editor.js'
 import '../web-components/tabs.js'
 
+// index just past the closing quote of the string starting at `i`
+const endOfQuoted = (source, i) => {
+  const quote = source[i]
+  let j = i + 1
+  while (j < source.length) {
+    if (source[j] === '\\') {
+      j += 2
+    } else if (source[j] === quote) {
+      return j + 1
+    } else {
+      j += 1
+    }
+  }
+  return source.length
+}
+
+// index just past the closing backtick of the template starting at `i`
+const endOfTemplate = (source, i) => {
+  let j = i + 1
+  while (j < source.length) {
+    const c = source[j]
+    if (c === '\\') {
+      j += 2
+    } else if (c === '`') {
+      return j + 1
+    } else if (c === '$' && source[j + 1] === '{') {
+      j = endOfSubstitution(source, j + 2)
+    } else {
+      j += 1
+    }
+  }
+  return source.length
+}
+
+// index just past the `}` closing a `${…}` substitution opened before `i`
+function endOfSubstitution(source, i) {
+  let depth = 1
+  let j = i
+  while (j < source.length && depth > 0) {
+    const c = source[j]
+    if (c === '\\') {
+      j += 2
+    } else if (c === '`') {
+      j = endOfTemplate(source, j)
+    } else if (c === "'" || c === '"') {
+      j = endOfQuoted(source, j)
+    } else {
+      if (c === '{') depth += 1
+      if (c === '}') depth -= 1
+      j += 1
+    }
+  }
+  return j
+}
+
+/*
+Find the spans of the `css` and `html` template properties belonging to the
+component's `export default` object.
+
+The scoping is the whole point. A component that defines sub-components with
+`makeComponentNoEval` has `css:`/`html:` properties inside those too, and they
+usually come *first* in the file — so searching for the nearest match finds a
+sub-component's styles, lifts them into the editor's css tab, and re-injects
+them into `export default` on save, corrupting both. This walks the default
+export with an awareness of strings, templates and comments, and only accepts a
+property sitting at the object's own top level.
+
+Each span runs from the start of its line through the trailing comma and any
+blank lines, which is what lets `loadSource` invert `getSource` exactly rather
+than accumulating whitespace on every round trip.
+*/
+const findTemplateProps = (source) => {
+  const start = source.match(/\bexport\s+default\s*\{/)
+  if (!start) return {}
+  const found = {}
+  let i = start.index + start[0].length
+  let depth = 1
+  while (i < source.length && depth > 0) {
+    const c = source[i]
+    const next = source[i + 1]
+    if (c === '/' && next === '/') {
+      const nl = source.indexOf('\n', i)
+      i = nl === -1 ? source.length : nl
+    } else if (c === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2)
+      i = end === -1 ? source.length : end + 2
+    } else if (c === "'" || c === '"') {
+      i = endOfQuoted(source, i)
+    } else if (c === '`') {
+      i = endOfTemplate(source, i)
+    } else if (c === '{' || c === '[' || c === '(') {
+      depth += 1
+      i += 1
+    } else if (c === '}' || c === ']' || c === ')') {
+      depth -= 1
+      i += 1
+    } else {
+      const prop =
+        depth === 1 && !/[\w$]/.test(source[i - 1] || '')
+          ? source.slice(i).match(/^(css|html)[ \t]*:[ \t]*`/)
+          : null
+      if (prop && !found[prop[1]]) {
+        const open = i + prop[0].length - 1
+        const close = endOfTemplate(source, open)
+        const tail = source.slice(close).match(/^[ \t]*,?[ \t]*\n(?:[ \t]*\n)*/)
+        found[prop[1]] = {
+          value: source.slice(open + 1, close - 1),
+          from: source.lastIndexOf('\n', i) + 1,
+          to: close + (tail ? tail[0].length : 0),
+        }
+        i = close
+      } else {
+        i += 1
+      }
+    }
+  }
+  return found
+}
+
+/*
+Split a modern (pure-js) component into the editor's four tabs. A component
+that builds its markup with `view()` instead of an `html` string simply leaves
+those tabs empty and keeps everything in `code` — `getSource` then puts it back
+untouched rather than injecting empty `css`/`html` properties that would
+override the `view`.
+*/
+const parseJsComponent = (source) => {
+  let remains = source
+  let docs = ''
+  const docsMatch = remains.match(/^\s*\/\*\*([\s\S]*?)\*\//)
+  if (docsMatch) {
+    // kept verbatim, including its leading and trailing blank lines, so that
+    // opening a component and saving it without edits leaves the file byte
+    // for byte as it was
+    docs = docsMatch[1]
+    remains = remains.slice(docsMatch[0].length)
+  }
+  // the blank lines between the doc block and the code are preserved too:
+  // prettier keeps whatever is there and never adds one, so normalising this
+  // would make every save fight `npm run format`
+  const docsGap = (remains.match(/^\n*/) || [''])[0] || '\n\n'
+  const parts = findTemplateProps(remains)
+  // back to front, so the earlier span's offsets stay valid
+  for (const part of Object.values(parts).sort((a, b) => b.from - a.from)) {
+    remains = remains.slice(0, part.from) + remains.slice(part.to)
+  }
+  return {
+    docs: docs || '# untitled',
+    docsGap,
+    css: parts.css ? parts.css.value : '',
+    html: parts.html ? parts.html.value : '',
+    js: remains.replace(/^\n+|\n+$/g, ''),
+  }
+}
+
 export default {
   css: `
     ._component_ {
@@ -163,7 +318,7 @@ export default {
   },
   async initialValue({ b8r, component, findOne, find, set }) {
     await import('../vfs.js')
-    await Promise.all(find('b0r-code-editor').map((editor) => editor.ready))
+    await Promise.all(find('b8r-code-editor').map((editor) => editor.ready))
     const { id } = await import('../source/uuid.js')
     const vfsRoot =
       window.location.hostname === 'tonioloewald.github.io'
@@ -174,6 +329,7 @@ export default {
 
     return {
       docs: '# Untitled',
+      docsGap: '\n\n',
       css: `._component_ { color: var(--accent-color); }
 `,
       html: '<div>hello <span data-bind="text=_component_.who"></span></div>',
@@ -216,7 +372,8 @@ export default {
           type = source.match(/^\s*</) ? 'html' : 'js'
         }
         if (type === 'js') {
-          // TODO unimplemented: load a pure-js component source
+          set(parseJsComponent(source))
+          component.data.reload()
         } else {
           // adapted from b8r.makeComponent but actually more robust!
           let parts
@@ -289,16 +446,27 @@ export default {
         }
       },
       getSource() {
-        let { docs, css, html, js } = component.data
-        js =
-          `/**\n${docs}\n*/\n\n` +
-          js.replace(
-            /\bexport default {/,
-            `export default {
-  css: \`${css}\`,\n
-  html: \`${html}\`,\n`
-          )
-        return js
+        const { docs, docsGap, css, html, js } = component.data
+        // only re-inject the properties that have content: a `view()`-based
+        // component has no css/html strings, and adding empty ones would
+        // override the view it builds
+        const injected =
+          (css.trim() ? `  css: \`${css}\`,\n` : '') +
+          (html.trim() ? `  html: \`${html}\`,\n` : '')
+        // a parsed docs block already carries its own surrounding newlines;
+        // a hand-typed one (the new-component default) may not
+        const docsBlock = `/**${docs.startsWith('\n') ? '' : '\n'}${docs}${
+          docs.endsWith('\n') ? '' : '\n'
+        }*/`
+        return (
+          `${docsBlock}${docsGap}` +
+          (injected
+            ? js.replace(
+                /\bexport default \{\n?/,
+                `export default {\n${injected}`
+              )
+            : js)
+        )
       },
       async reload() {
         const js = component.data.getSource()
@@ -306,9 +474,27 @@ export default {
         const vfsPath = `/${vfsRoot}/${cid}.js`
         await b8r.ajax(vfsPath, 'POST', js)
         import(vfsPath).then((exports) => {
-          b8r.makeComponent(cid, exports.default)
           view.empty()
-          view.name = cid
+          if (exports.default) {
+            b8r.makeComponent(cid, exports.default)
+            view.name = cid
+            return
+          }
+          // some components register themselves at import time with
+          // makeComponentNoEval and export no default (color-picker does).
+          // That module has just re-registered them under their own names, so
+          // preview the one it defined rather than failing on `undefined`.
+          const registered = Object.values(exports).find(
+            (e) => e && e.name && e.view
+          )
+          if (registered) {
+            view.name = registered.name
+          } else {
+            console.debug(
+              'b8r-error',
+              'nothing to preview: this module exports no component definition as default, and registers none'
+            )
+          }
         })
       },
     }

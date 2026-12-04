@@ -25,12 +25,16 @@ npm run lint       # eslint --fix only
 
 **There is no `npm test`.** Tests are browser-based:
 
-- `npm start`, then open `http://localhost:8017/test/unit-tests.html` — 52
-  assertions, should be 52 `.success` / 0 `.failure`. To check programmatically:
+- `npm start`, then open `http://localhost:8017/test/unit-tests.html` — 58
+  assertions, should be 58 `.success` / 0 `.failure`. To check programmatically:
   `document.querySelectorAll('.failure').length`.
 - The doc site itself runs the `~~~~` blocks embedded throughout the source as
-  a second suite (51 of them) and reports a pass/fail badge top-right. It
-  should read 0 failures.
+  a second suite (51 of them) and reports a pass/fail badge top-right.
+  **This suite is currently flaky**: measured on a clean tree it reported 4, 2
+  and 1 failures on successive runs, so a non-zero badge is not by itself a
+  regression. All 51 run concurrently under `Promise.all` and some race. Before
+  blaming a change, stash it and re-read the badge — and prefer
+  `test/unit-tests.html`, which is deterministic.
 
 When writing a `~~~~` test, **never hand `Test()` a value that is still being
 mutated.** `Test.run` ends in `setTimeout(() => this.grade(result))`, so it
@@ -99,10 +103,33 @@ tracing how a value reaches the screen.
 
 ### Components come in two formats
 
-86 `.html` components (markup + `<style>` + `<script>` in one fragment) and 20
+85 `.html` components (markup + `<style>` + `<script>` in one fragment) and 21
 `.js` components (an exported object with `css`/`html`/`view`/`load` keys). The
 `.js` form is current; the `.html` form is legacy but fully supported and still
 the majority. Both are loaded by `component.js`.
+
+A `.js` component is _imported_, not fetched, so `b8r.component()` never keeps
+its text — `component._source` is undefined for one. Read the file directly if
+you need the source.
+
+In the doc site, `file-viewer` routes a `.js` file under `components/` to the
+**component editor** and everything else `.js` to `literate-js-viewer`. The
+editor round-trips a component through four tabs (docs / css / html / code) and
+back, and that round-trip is exact: opening a component and saving it without
+edits reproduces the file byte for byte. Two things make that work and are easy
+to break —
+
+- `findTemplateProps` only accepts `css`/`html` at the **top level of the
+  `export default` object**. Sub-components defined with `makeComponentNoEval`
+  have their own, usually earlier in the file; lifting one of those into the
+  css tab and re-injecting it into `export default` on save corrupts both.
+- the doc block and the gap after it are preserved verbatim. Prettier keeps
+  whatever blank lines are there and never adds any, so normalising them makes
+  every save fight `npm run format`.
+
+A component that builds markup with `view()` leaves the css/html tabs empty,
+and `getSource` must not inject empty `css`/`html` properties — they would
+override the `view`.
 
 Component `load`/`initialValue` receive a fixed destructured signature —
 `{component, b8r, data, get, set, on, find, findOne, touch, register}` — and

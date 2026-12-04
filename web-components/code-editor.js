@@ -56,16 +56,20 @@ export const codeEditor = makeWebComponent('b8r-code-editor', {
   },
   props: {
     value(source) {
-      if (source) {
-        if (this._syncEditor) {
-          this._syncEditor.setValue(source || '', 1)
-        } else {
-          this._value = source
-        }
-      } else {
+      // this is both the getter and the setter: the getter is called with no
+      // arguments, so `undefined` is what distinguishes them. Testing
+      // truthiness instead made `editor.value = ''` read as a get, which meant
+      // a code editor could never be cleared — binding an empty string left
+      // the previous content on screen.
+      if (source === undefined) {
         return this._syncEditor
           ? this._syncEditor.getValue()
           : this._value || null
+      }
+      if (this._syncEditor) {
+        this._syncEditor.setValue(source || '', 1)
+      } else {
+        this._value = source
       }
     },
   },
@@ -92,7 +96,9 @@ export const codeEditor = makeWebComponent('b8r-code-editor', {
         this._editor = makeCodeEditor(this, this.mode, options)
         this._editor.then((editor) => {
           this._syncEditor = editor
-          if (this._value) {
+          // an empty string is a value that was set before the editor existed,
+          // not the absence of one
+          if (this._value !== undefined) {
             this._syncEditor.setValue(this._value, 1)
             delete this._value
           }

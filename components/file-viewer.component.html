@@ -48,7 +48,10 @@ switch (file_type || (url.match(/\.(\w+|component\.html)$/) || [])[1]) {
     })
     break
   case 'js':
-    b8r.component('literate-js-viewer').then(viewer => {
+    // a component gets the editor (docs + css + html + code + live preview);
+    // a library module gets the literate viewer, which renders its doc blocks
+    // and runs the ~~~~ tests embedded in them
+    b8r.component(url.startsWith('components/') ? 'component-viewer' : 'literate-js-viewer').then(viewer => {
       b8r.insertComponent(viewer, container, { url })
     })
     break

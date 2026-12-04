@@ -6,16 +6,36 @@
   const editor = findOne('b8r-component')
   const info = findOne('.info');
   b8r.component('./path-browser');
-  b8r.component(get().url, undefined, true).then(c => {
-    let docs_md, source;
-    if (c._source.indexOf('<!--') === 0) {
-      [docs_md] = c._source.substr(4).split('-->');
+
+  const url = get().url
+  // a pure-js component is imported rather than fetched, so b8r.component()
+  // never keeps its text — read the file directly instead
+  const isModule = /\.m?js$/.test(url)
+  const getSource = isModule
+    ? b8r.ajax(url)
+    : b8r.component(url, undefined, true).then(c => c._source)
+
+  getSource.then(source => {
+    let docs_md;
+    if (isModule) {
+      const [, docs] = source.match(/^\s*\/\*\*([\s\S]*?)\*\//) || [];
+      docs_md = docs || `# ${url}`;
+      // a pure-js component's docs embed the component so the literate viewer
+      // can show it running; the editor has a live preview pane instead, so
+      // drop that one embed. Embeds of *other* components are left alone.
+      const self = url.split('/').pop().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      docs_md = docs_md.replace(
+        new RegExp(`<b8r-component[^>]*path="[^"]*${self}"[^>]*>\\s*</b8r-component>`, 'g'),
+        ''
+      );
+    } else if (source.indexOf('<!--') === 0) {
+      [docs_md] = source.substr(4).split('-->');
     } else {
-      docs_md = `# ${get().url}`;
+      docs_md = `# ${url}`;
     }
     md({elt: info, source: docs_md});
     editor.ready().then(() => {
-      editor.data.loadSource(c._source)
+      editor.data.loadSource(source, isModule ? 'js' : 'html')
     })
   });
 </script>
